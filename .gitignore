@@ -1,0 +1,16 @@
+# Файлы и папки игры
+libraries/
+versions/
+assets/
+downloads/
+logs/
+saves/
+screenshots/
+resourcepacks/
+options.txt
+usercache.json
+client.jar
+
+# Бинарники Go и дебага
+*.exe
+*.bin
