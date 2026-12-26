@@ -16,14 +16,41 @@ import (
 	"time"
 )
 
-func FetchJSON(URL string, manifest any) (err error) {
+// TODO: перевести все запросы в обший http.Client
+func FetchJSON(URL string, manifest any, CacheFile string) error {
 	req, err := http.Get(URL)
+	if err == nil && req.StatusCode == http.StatusOK {
+		defer req.Body.Close()
+		fmt.Printf("Status Code %s Downloading new manifest", req.Status)
+		if err := os.MkdirAll(filepath.Dir(CacheFile), 0755); err != nil {
+			fmt.Printf("error in creting directoriy %v", err)
+			return err
+		}
+		file, err := os.Create(CacheFile)
+		if err != nil {
+			fmt.Printf("error in creting file %v", err)
+			return err
+		}
+		defer file.Close()
+		tee := io.TeeReader(req.Body, file)
+		return json.NewDecoder(tee).Decode(manifest)
+	}
+	if req != nil {
+		req.Body.Close()
+	}
+	fmt.Printf("Tring to Use Cache Error:%v", err)
+	file, err := os.Open(CacheFile)
 	if err != nil {
-		fmt.Println(err)
+		fmt.Printf("error in opening cache %v", err)
 		return err
 	}
-	defer req.Body.Close()
-	return json.NewDecoder(req.Body).Decode(manifest)
+	defer file.Close()
+	cache, err := io.ReadAll(file)
+	if err != nil {
+		fmt.Printf("error in reading cache %v", err)
+		return err
+	}
+	return json.Unmarshal(cache, manifest)
 }
 func IsLibraryAllowed(rules []Rule) bool {
 	if len(rules) == 0 {
@@ -113,7 +140,7 @@ func CheckSHA(FilePath string, SHA string) bool {
 }
 func main() {
 	var manifest VersionsManifest
-	if err := FetchJSON("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json", &manifest); err != nil {
+	if err := FetchJSON("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json", &manifest, "versions/version_manifest_v2.json"); err != nil {
 		fmt.Println(err)
 		return
 	}
@@ -122,9 +149,11 @@ func main() {
 		target = manifest.Latest.Release
 	}
 	targetURL := ""
+	targetSHA := ""
 	for _, v := range manifest.Versions {
 		if v.Ver == target {
 			targetURL = v.URL
+			targetSHA = v.SHA
 			break
 		}
 	}
@@ -133,7 +162,23 @@ func main() {
 		return
 	}
 	var targetmanifest TargetManifest //блять мне стоит быть более креативным по выбору назвний иначе я с ума сойду так
-	if err := FetchJSON(targetURL, &targetmanifest); err != nil {
+	targetmanifestPath := filepath.Join("versions", target, target+".json")
+	err := DownloadFile(targetmanifestPath, targetURL, targetSHA)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	file, err := os.Open(targetmanifestPath)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	targetmanifestBytes, err := io.ReadAll(file)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	if err := json.Unmarshal(targetmanifestBytes, &targetmanifest); err != nil {
 		fmt.Println(err)
 		return
 	}
@@ -201,10 +246,30 @@ func main() {
 		if !IsLibraryAllowed(lib.Rules) {
 			continue
 		}
-		LibsList = append(LibsList, filepath.Join("libraries", lib.Downloads.Artifact.Path))
+		abs, err := filepath.Abs(filepath.Join("libraries", lib.Downloads.Artifact.Path))
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		LibsList = append(LibsList, abs)
 	}
-	LibsList = append(LibsList, filepath.Join("versions", target+".jar"))
+	absoluteClientJarPath, err := filepath.Abs(filepath.Join("versions", target+".jar"))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	LibsList = append(LibsList, absoluteClientJarPath)
 	classpath := strings.Join(LibsList, string(os.PathListSeparator))
+	gameDir := ".minecraft"
+	absolute, err := filepath.Abs(gameDir)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	if err := os.MkdirAll(absolute, 0755); err != nil {
+		fmt.Println(err)
+		return
+	}
 	args := []string{
 		// 1. Для Java:
 		"-cp", classpath,
@@ -215,8 +280,8 @@ func main() {
 		// 3. Для самой игры:
 		"--username", "EskerSt",
 		"--version", target,
-		"--gameDir", ".",
-		"--assetsDir", "assets",
+		"--gameDir", absolute,
+		"--assetsDir", "../assets",
 		"--assetIndex", targetmanifest.AssetIndex.ID,
 		"--uuid", "00000000-0000-0000-0000-000000000000",
 		"--accessToken", "0",
@@ -226,6 +291,7 @@ func main() {
 	cmd := exec.Command("java", args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+	cmd.Dir = absolute
 	if err := cmd.Run(); err != nil {
 		fmt.Println("Ошибка запуска:", err)
 	}
