@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -16,9 +17,29 @@ import (
 	"time"
 )
 
+var standart_http = &http.Client{
+	Transport: &http.Transport{
+		// 1. Сколько ждать самого подключения по сети (TCP)
+		DialContext: (&net.Dialer{
+			Timeout:   10 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+
+		// 2. Лимиты переиспользуемых соединений (для твоих 20 горутин)
+		MaxIdleConns:        100,
+		MaxIdleConnsPerHost: 50,
+		IdleConnTimeout:     90 * time.Second,
+
+		// 3. Таймауты на рукопожатие и ожидание ответа сервера
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 15 * time.Second,
+	},
+	// Общий Timeout не ставим (по умолчанию 0), чтобы большой client.jar не обрывался
+}
+
 // TODO: перевести все запросы в обший http.Client
 func FetchJSON(URL string, manifest any, CacheFile string) error {
-	req, err := http.Get(URL)
+	req, err := standart_http.Get(URL)
 	if err == nil && req.StatusCode == http.StatusOK {
 		defer req.Body.Close()
 		fmt.Printf("Status Code %s Downloading new manifest", req.Status)
@@ -84,7 +105,7 @@ func DownloadFile(FilePath string, URL string, SHA string) error {
 		return err
 	}
 
-	resp, err := http.Get(URL)
+	resp, err := standart_http.Get(URL)
 	if err != nil {
 		return err
 	}
@@ -139,6 +160,7 @@ func CheckSHA(FilePath string, SHA string) bool {
 	return false
 }
 func main() {
+
 	var manifest VersionsManifest
 	if err := FetchJSON("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json", &manifest, "versions/version_manifest_v2.json"); err != nil {
 		fmt.Println(err)

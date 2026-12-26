@@ -1,0 +1,27 @@
+name: One-off macOS Test
+
+on:
+  workflow_dispatch: # только ручной запуск по кнопке
+
+jobs:
+  test-darwin:
+    runs-on: macos-latest # Apple Silicon (arm64)
+    timeout-minutes: 5
+
+    steps:
+      - name: Скачать код
+        uses: actions/checkout@v4
+
+      - name: Установить Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: "go.mod"
+
+      - name: Установить Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "25"
+
+      - name: Запустить лаунчер
+        run: go run .
