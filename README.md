@@ -1,4 +1,4 @@
-This is a Minecraft launcher which is not finished and i don't think that i would finish that 
+This is a Minecraft launcher which is not finished and i don't think that i would finish that
 ---
 
 ## License
