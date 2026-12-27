@@ -59,3 +59,12 @@ type IndexManifest struct {
 		Hash string `json:"hash"`
 	} `json:"objects"`
 }
+type JavaManifest struct {
+	Binary struct {
+		Package struct {
+			URL    string `json:"link"`
+			Name   string `json:"name"`
+			SHA256 string `json:"checksum"`
+		} `json:"package"`
+	} `json:"binary"`
+}

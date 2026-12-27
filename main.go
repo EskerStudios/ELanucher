@@ -2,9 +2,12 @@ package main
 
 import (
 	"crypto/sha1"
+	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash"
 	"io"
 	"net"
 	"net/http"
@@ -38,7 +41,6 @@ var standart_http = &http.Client{
 	// Общий Timeout не ставим (по умолчанию 0), чтобы большой client.jar не обрывался
 }
 
-// TODO: перевести все запросы в обший http.Client
 func FetchJSON(URL string, manifest any, CacheFile string) error {
 	req, err := standart_http.Get(URL)
 	if err == nil && req.StatusCode == http.StatusOK {
@@ -96,7 +98,21 @@ func IsLibraryAllowed(rules []Rule) bool {
 	return IsAllowed
 }
 func DownloadFile(FilePath string, URL string, SHA string) error {
-	if CheckSHA(FilePath, SHA) {
+	return UniversalDownloadFile(FilePath, URL, SHA, 1)
+}
+func UniversalDownloadFile(FilePath string, URL string, SHA string, SHAversion int) error {
+	var s hash.Hash
+	switch SHAversion {
+	case 1:
+		s = sha1.New()
+	case 256:
+		s = sha256.New()
+	case 512:
+		s = sha512.New()
+	default:
+		return fmt.Errorf("Not Supported SHA version")
+	}
+	if UniversalCheckSHA(FilePath, SHA, SHAversion) {
 		return nil
 	}
 	DirPath := filepath.Dir(FilePath)
@@ -122,7 +138,6 @@ func DownloadFile(FilePath string, URL string, SHA string) error {
 	defer os.Remove(TempPath)
 	defer file.Close()
 
-	s := sha1.New()
 	Writer := io.MultiWriter(s, file) // тут мульти вратер задолбал терять
 	if _, err := io.Copy(Writer, resp.Body); err != nil {
 		return err
@@ -133,7 +148,7 @@ func DownloadFile(FilePath string, URL string, SHA string) error {
 	}
 
 	SHAasString := hex.EncodeToString(s.Sum(nil))
-	if SHAasString != SHA {
+	if !strings.EqualFold(SHAasString, SHA) {
 		return fmt.Errorf("Error %s Not Equal %s ", SHAasString, SHA)
 	} else {
 		if err := os.Rename(TempPath, FilePath); err != nil {
@@ -142,26 +157,61 @@ func DownloadFile(FilePath string, URL string, SHA string) error {
 	}
 	return nil
 }
+
 func CheckSHA(FilePath string, SHA string) bool {
+	return UniversalCheckSHA(FilePath, SHA, 1)
+}
+func CheckSHA256(FilePath string, SHA string) bool {
+	return UniversalCheckSHA(FilePath, SHA, 256)
+}
+func UniversalCheckSHA(FilePath string, SHA string, version int) bool {
+	var s hash.Hash
+	switch version {
+	case 1:
+		s = sha1.New()
+	case 256:
+		s = sha256.New()
+	case 512:
+		s = sha512.New()
+	default:
+		return false
+	}
 	file, err := os.Open(FilePath)
 	if err != nil {
 		return false
 	}
 	defer file.Close()
 
-	s := sha1.New()
 	if _, err := io.Copy(s, file); err != nil {
 		return false
 	}
 
 	StringSHA := hex.EncodeToString(s.Sum(nil))
-	if StringSHA == SHA {
-		return true
-	}
-	return false
+	return strings.EqualFold(StringSHA, SHA)
 }
 func main() {
-
+	var adoptiumArch string
+	var adoptiumOS string
+	switch runtime.GOARCH {
+	case "amd64":
+		adoptiumArch = "x64"
+	case "arm64":
+		adoptiumArch = "aarch64"
+	default:
+		fmt.Println("Unsupported Archicecture " + runtime.GOARCH)
+		return
+	}
+	switch runtime.GOOS {
+	case "linux":
+		adoptiumOS = "linux"
+	case "windows":
+		adoptiumOS = "windows"
+	case "darwin":
+		adoptiumOS = "mac"
+	default:
+		fmt.Println("Unsupported OS " + runtime.GOOS)
+		return
+	}
 	var manifest VersionsManifest
 	if err := FetchJSON("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json", &manifest, "versions/version_manifest_v2.json"); err != nil {
 		fmt.Println(err)
@@ -196,6 +246,7 @@ func main() {
 		fmt.Println(err)
 		return
 	}
+	defer file.Close()
 	targetmanifestBytes, err := io.ReadAll(file)
 	if err != nil {
 		fmt.Println(err)
@@ -324,6 +375,7 @@ func main() {
 		fmt.Println(err)
 		return
 	}
+	defer IndexFile.Close()
 	IndexFileReader, err := io.ReadAll(IndexFile)
 	if err != nil {
 		fmt.Println(err)
@@ -368,6 +420,38 @@ func main() {
 
 		}(v.Hash, DownloadURL, DownloadPath)
 
+	}
+	wg.Wait()
+	//TODO:Добавить автоустоновку java
+	javaAbsolute, err := filepath.Abs("java")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	if err := os.MkdirAll(javaAbsolute, 0755); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	javaManifestURL := fmt.Sprintf("https://api.adoptium.net/v3/assets/latest/%d/hotspot?image_type=jre&os=%s&architecture=%s", targetmanifest.JavaVersion.Version, adoptiumOS, adoptiumArch)
+	var javamanifest []JavaManifest
+	javamanifestresp, err := standart_http.Get(javaManifestURL)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	javamanifestAbsolute, err := filepath.Abs(filepath.Join(javaAbsolute, "manifest.json"))
+	javamanifestFile, err := os.Create(javamanifestAbsolute)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer javamanifestFile.Close()
+	reader := io.TeeReader(javamanifestresp.Body, javamanifestFile)
+	json.NewDecoder(reader).Decode(&javamanifest)
+	if len(javamanifest) < 1 {
+		fmt.Println("версия java не найдена")
+		return
 	}
 
 	args := []string{
