@@ -1,6 +1,7 @@
 # Файлы и папки игры
 libraries/
 versions/
+assets/
 client.jar
 .minecraft
 # Бинарники Go и дебага

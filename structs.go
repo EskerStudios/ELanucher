@@ -54,3 +54,8 @@ type TargetManifest struct {
 	MainClass string    `json:"mainClass"`
 	Type      string    `json:"type"`
 }
+type IndexManifest struct {
+	Objects map[string]struct {
+		Hash string `json:"hash"`
+	} `json:"objects"`
+}

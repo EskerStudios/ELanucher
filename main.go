@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -303,10 +304,70 @@ func main() {
 		return
 	}
 	//Download assets part(why i am commenting ts)
-	objects := filepath.Join(absoluteAssetDir, "objects")
-	if err := os.MkdirAll(objects, 0755); err != nil {
+	objectsPath := filepath.Join(absoluteAssetDir, "objects")
+	if err := os.MkdirAll(objectsPath, 0755); err != nil {
 		fmt.Println(err)
 		return
+	}
+	indexDirPath := filepath.Join(absoluteAssetDir, "indexes")
+	if err := os.MkdirAll(indexDirPath, 0755); err != nil {
+		fmt.Println(err)
+		return
+	}
+	indexFilePath := filepath.Join(indexDirPath, targetmanifest.AssetIndex.ID+".json")
+	if err := DownloadFile(indexFilePath, targetmanifest.AssetIndex.URL, targetmanifest.AssetIndex.SHA); err != nil {
+		fmt.Println(err)
+		return
+	}
+	IndexFile, err := os.Open(indexFilePath)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	IndexFileReader, err := io.ReadAll(IndexFile)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	var assetsmanifest IndexManifest
+	if err := json.Unmarshal(IndexFileReader, &assetsmanifest); err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, v := range assetsmanifest.Objects {
+		DownloadURL, err := url.JoinPath("https://resources.download.minecraft.net/", v.Hash[:2], v.Hash)
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		DownloadPath := filepath.Join(objectsPath, v.Hash[:2], v.Hash)
+		wg.Add(1)
+		Queue <- true
+		go func(SHA string, URL string, Path string) {
+			defer wg.Done()
+			defer func() { <-Queue }()
+			var onfault error
+			for i := 1; i <= 3; i++ {
+				err := DownloadFile(Path, URL, SHA)
+				if err != nil {
+					onfault = err
+					fmt.Println(err)
+				} else {
+					onfault = nil
+					break
+				}
+				if i != 3 {
+					time.Sleep(time.Second * time.Duration(i) * time.Duration(i))
+				}
+
+			}
+			if onfault != nil {
+				fmt.Println(onfault)
+				os.Exit(1)
+			}
+
+		}(v.Hash, DownloadURL, DownloadPath)
+
 	}
 
 	args := []string{
