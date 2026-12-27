@@ -283,15 +283,32 @@ func main() {
 	LibsList = append(LibsList, absoluteClientJarPath)
 	classpath := strings.Join(LibsList, string(os.PathListSeparator))
 	gameDir := ".minecraft"
-	absolute, err := filepath.Abs(gameDir)
+	absoluteGameDir, err := filepath.Abs(gameDir)
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
-	if err := os.MkdirAll(absolute, 0755); err != nil {
+	if err := os.MkdirAll(absoluteGameDir, 0755); err != nil {
 		fmt.Println(err)
 		return
 	}
+	assetDir := "assets"
+	absoluteAssetDir, err := filepath.Abs(assetDir)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	if err := os.MkdirAll(absoluteAssetDir, 0755); err != nil {
+		fmt.Println(err)
+		return
+	}
+	//Download assets part(why i am commenting ts)
+	objects := filepath.Join(absoluteAssetDir, "objects")
+	if err := os.MkdirAll(objects, 0755); err != nil {
+		fmt.Println(err)
+		return
+	}
+
 	args := []string{
 		// 1. Для Java:
 		"-cp", classpath,
@@ -302,8 +319,8 @@ func main() {
 		// 3. Для самой игры:
 		"--username", "EskerSt",
 		"--version", target,
-		"--gameDir", absolute,
-		"--assetsDir", "../assets",
+		"--gameDir", absoluteGameDir,
+		"--assetsDir", absoluteAssetDir,
 		"--assetIndex", targetmanifest.AssetIndex.ID,
 		"--uuid", "00000000-0000-0000-0000-000000000000",
 		"--accessToken", "0",
@@ -313,7 +330,7 @@ func main() {
 	cmd := exec.Command("java", args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	cmd.Dir = absolute
+	cmd.Dir = absoluteGameDir
 	if err := cmd.Run(); err != nil {
 		fmt.Println("Ошибка запуска:", err)
 	}
