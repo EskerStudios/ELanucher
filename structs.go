@@ -1,5 +1,7 @@
 package main
 
+import "encoding/json"
+
 type VersionsManifest struct {
 	Latest struct {
 		Release  string `json:"release"`
@@ -26,6 +28,7 @@ type Rule struct {
 	Action string `json:"action"`
 	OS     struct {
 		Name string `json:"name"`
+		ARCH string `json:"arch"`
 	} `json:"os"`
 }
 type Library struct {
@@ -40,6 +43,9 @@ type Library struct {
 	Rules []Rule `json:"rules"`
 }
 type TargetManifest struct {
+	Flags struct {
+		JVM []json.RawMessage `json:"jvm"`
+	} `json:"arguments"`
 	AssetIndex struct {
 		ID  string `json:"id"`
 		SHA string `json:"sha1"`
@@ -67,4 +73,8 @@ type JavaManifest struct {
 			SHA256 string `json:"checksum"`
 		} `json:"package"`
 	} `json:"binary"`
+}
+type ArgumentEntry struct {
+	Rules []Rule          `json:"rules"`
+	Value json.RawMessage `json:"value"` // потому что там либо строка, либо []string
 }

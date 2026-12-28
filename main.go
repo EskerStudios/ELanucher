@@ -84,14 +84,26 @@ func IsLibraryAllowed(rules []Rule) bool {
 	if CurrentOS == "darwin" {
 		CurrentOS = "osx"
 	}
+	var CurrentARCH string
+	switch runtime.GOARCH {
+	case "amd64":
+		CurrentARCH = "x86_64"
+	case "arm64":
+		CurrentARCH = "arm64"
+	default:
+		fmt.Println("Unsupported Archicecture " + runtime.GOARCH)
+		return false
+	}
 	IsAllowed := false
 	for _, v := range rules {
 		if v.OS.Name == CurrentOS || v.OS.Name == "" {
-			switch v.Action {
-			case "allow":
-				IsAllowed = true
-			case "disallow":
-				IsAllowed = false
+			if v.OS.ARCH == "" || v.OS.ARCH == CurrentARCH {
+				switch v.Action {
+				case "allow":
+					IsAllowed = true
+				case "disallow":
+					IsAllowed = false
+				}
 			}
 		}
 	}
@@ -188,6 +200,45 @@ func UniversalCheckSHA(FilePath string, SHA string, version int) bool {
 
 	StringSHA := hex.EncodeToString(s.Sum(nil))
 	return strings.EqualFold(StringSHA, SHA)
+}
+func GetJavaFlags(manifest TargetManifest) ([]string, error) {
+	var args []string
+	if len(manifest.Flags.JVM) < 1 {
+		return args, fmt.Errorf("Err manifest empty")
+	}
+	for _, v := range manifest.Flags.JVM {
+		var s string
+		var tempargs []string
+		var argumententry ArgumentEntry
+		err := json.Unmarshal(v, &s)
+		if err == nil {
+			if len(s) > 0 {
+				args = append(args, s)
+			}
+			continue
+		}
+		err = json.Unmarshal(v, &argumententry)
+		if err != nil {
+			return args, err
+		}
+		if !IsLibraryAllowed(argumententry.Rules) {
+			continue
+		}
+		err = json.Unmarshal(argumententry.Value, &s)
+		if err == nil {
+			if len(s) > 0 {
+				args = append(args, s)
+			}
+			continue
+		}
+		err = json.Unmarshal(argumententry.Value, &tempargs)
+		if err != nil {
+			return args, err
+		}
+		args = append(args, tempargs...)
+	}
+
+	return args, nil
 }
 func main() {
 	var adoptiumArch string
@@ -422,6 +473,7 @@ func main() {
 
 	}
 	wg.Wait()
+	//#region java
 	//TODO:Добавить автоустоновку java
 	javaAbsolute, err := filepath.Abs("java")
 	if err != nil {
@@ -453,15 +505,15 @@ func main() {
 		fmt.Println("версия java не найдена")
 		return
 	}
-
-	args := []string{
-		// 1. Для Java:
+	//#endregion
+	JVMflags, err := GetJavaFlags(targetmanifest)
+	gameflags := []string{
 		"-cp", classpath,
 
 		// 2. Главный класс:
 		targetmanifest.MainClass,
 
-		// 3. Для самой игры:
+		// 3. Аргументы игры:
 		"--username", "EskerSt",
 		"--version", target,
 		"--gameDir", absoluteGameDir,
@@ -469,9 +521,11 @@ func main() {
 		"--assetIndex", targetmanifest.AssetIndex.ID,
 		"--uuid", "00000000-0000-0000-0000-000000000000",
 		"--accessToken", "0",
-		"--userType", "legacy",
 		"--versionType", "release",
 	}
+	var args []string
+	args = append(args, gameflags...)
+	args = append(args, JVMflags...)
 	cmd := exec.Command("java", args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

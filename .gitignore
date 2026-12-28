@@ -2,8 +2,10 @@
 libraries/
 versions/
 assets/
+java/
 client.jar
 .minecraft
+TODO
 # Бинарники Go и дебага
 *.exe
 *.bin
