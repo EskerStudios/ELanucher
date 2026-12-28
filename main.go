@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -240,7 +241,7 @@ func GetJavaFlags(manifest TargetManifest) ([]string, error) {
 
 	return args, nil
 }
-func main() {
+func DownloadJava(javaVer int) error {
 	var adoptiumArch string
 	var adoptiumOS string
 	switch runtime.GOARCH {
@@ -249,8 +250,7 @@ func main() {
 	case "arm64":
 		adoptiumArch = "aarch64"
 	default:
-		fmt.Println("Unsupported Archicecture " + runtime.GOARCH)
-		return
+		return fmt.Errorf("Unsupported Archicecture %s", runtime.GOARCH)
 	}
 	switch runtime.GOOS {
 	case "linux":
@@ -260,6 +260,51 @@ func main() {
 	case "darwin":
 		adoptiumOS = "mac"
 	default:
+		return fmt.Errorf("Unsupported OS %s", runtime.GOOS)
+	}
+	javaAbsolute, err := filepath.Abs("java")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(javaAbsolute, 0755); err != nil {
+		return err
+	}
+
+	javaManifestURL := fmt.Sprintf("https://api.adoptium.net/v3/assets/latest/%d/hotspot?image_type=jre&os=%s&architecture=%s", javaVer, adoptiumOS, adoptiumArch)
+	var javamanifest []JavaManifest
+	javamanifestresp, err := standart_http.Get(javaManifestURL)
+	if err != nil {
+		return err
+	}
+	javamanifestAbsolute, err := filepath.Abs(filepath.Join(javaAbsolute, "manifest.json"))
+	javamanifestFile, err := os.Create(javamanifestAbsolute)
+	if err != nil {
+		return err
+	}
+	defer javamanifestFile.Close()
+	reader := io.TeeReader(javamanifestresp.Body, javamanifestFile)
+	err = json.NewDecoder(reader).Decode(&javamanifest)
+	if err != nil {
+		return err
+	}
+
+	if len(javamanifest) < 1 {
+		return fmt.Errorf("версия java не найдена")
+	}
+	pack := javamanifest[0].Binary.Package
+	javaArchivePath := filepath.Join(javaAbsolute, strconv.Itoa(javaVer), pack.Name)
+	if err := UniversalDownloadFile(javaArchivePath, pack.URL, pack.SHA256, 256); err != nil {
+		return err
+	}
+
+	return nil
+}
+func main() {
+	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
+		fmt.Println("Unsupported Archicecture " + runtime.GOARCH)
+		return
+	}
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" && runtime.GOOS != "mac" {
 		fmt.Println("Unsupported OS " + runtime.GOOS)
 		return
 	}
@@ -473,39 +518,10 @@ func main() {
 
 	}
 	wg.Wait()
-	//#region java
-	//TODO:Добавить автоустоновку java
-	javaAbsolute, err := filepath.Abs("java")
-	if err != nil {
+	if err := DownloadJava(targetmanifest.JavaVersion.Version); err != nil {
 		fmt.Println(err)
 		return
 	}
-	if err := os.MkdirAll(javaAbsolute, 0755); err != nil {
-		fmt.Println(err)
-		return
-	}
-
-	javaManifestURL := fmt.Sprintf("https://api.adoptium.net/v3/assets/latest/%d/hotspot?image_type=jre&os=%s&architecture=%s", targetmanifest.JavaVersion.Version, adoptiumOS, adoptiumArch)
-	var javamanifest []JavaManifest
-	javamanifestresp, err := standart_http.Get(javaManifestURL)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	javamanifestAbsolute, err := filepath.Abs(filepath.Join(javaAbsolute, "manifest.json"))
-	javamanifestFile, err := os.Create(javamanifestAbsolute)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	defer javamanifestFile.Close()
-	reader := io.TeeReader(javamanifestresp.Body, javamanifestFile)
-	json.NewDecoder(reader).Decode(&javamanifest)
-	if len(javamanifest) < 1 {
-		fmt.Println("версия java не найдена")
-		return
-	}
-	//#endregion
 	JVMflags, err := GetJavaFlags(targetmanifest)
 	gameflags := []string{
 		"-cp", classpath,
@@ -524,8 +540,8 @@ func main() {
 		"--versionType", "release",
 	}
 	var args []string
-	args = append(args, gameflags...)
 	args = append(args, JVMflags...)
+	args = append(args, gameflags...)
 	cmd := exec.Command("java", args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
